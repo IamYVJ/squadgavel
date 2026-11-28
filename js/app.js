@@ -68,9 +68,9 @@ function commit() {
   render();
 }
 
-const nextAmt = lot => lot.bid ? lot.bid + bidIncrement(lot.bid) : PLAYERS[lot.pid].base;
+const nextAmt = lot => lot.bid ? bidAfter(lot.bid) : PLAYERS[lot.pid].base;
 // A bid may jump n increments above the next bid (the "+" button).
-const ladderAmt = (lot, n) => { let a = nextAmt(lot); for (let i = 0; i < n; i++) a += bidIncrement(a); return a; };
+const ladderAmt = (lot, n) => { let a = nextAmt(lot); for (let i = 0; i < n; i++) a = bidAfter(a); return a; };
 const onLadder = (lot, amt) => { for (let i = 0; i <= 30; i++) if (ladderAmt(lot, i) === amt) return true; return false; };
 const bidCap = () => (S.settings.cap ? Math.round(S.settings.purse * S.settings.cap / 100) : Infinity);
 const maxBid = m => Math.min(bidCap(), m.purse - Math.max(0, S.settings.size - m.squad.length - 1) * MIN_BASE);

@@ -10,6 +10,11 @@ function bidIncrement(cur) {
   if (cur < 1500) return 50;
   return 100;
 }
+// The next bid above cur, snapped to the increment grid (so a 30L base goes 50, 75, ... not 55, 80, ...).
+function bidAfter(cur) {
+  const inc = bidIncrement(cur);
+  return (Math.floor(cur / inc) + 1) * inc;
+}
 
 /* ---- Team rating algorithm ----
    1. From the squad, find the Best XI by brute force (every 11-player combination is scored).
