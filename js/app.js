@@ -534,6 +534,7 @@ function render() {
   }
   else if (S.phase === 'auction') $app.innerHTML = viewAuction();
   else $app.innerHTML = viewResults();
+  if (S && !tvMode) $app.insertAdjacentHTML('beforeend', `<footer class="roomfoot" data-act="copy" data-v="${esc(S.code)}" data-m="Code copied" title="Copy room code">Room <b>${esc(S.code)}</b></footer>`);
   updateTimer();
 }
 
