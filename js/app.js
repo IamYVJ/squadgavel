@@ -454,7 +454,7 @@ function act(a, el) {
       const lot = S.auction.lot, mm = me(); if (!lot || lot.state !== 'bidding') return;
       const n = clamp((ui.extra || 0) + +d.d, 0, 30);
       if (+d.d > 0 && mm && !canBid(mm, ladderAmt(lot, n))) return toast('Bid cap or purse limit reached');
-      ui.extra = n; render(); break;
+      ui.extra = n; ui.want = n ? ladderAmt(lot, n) : 0; render(); break;
     }
     case 'pass': if (isHost) doPass(cid); else send({ t: 'pass' }); break;
     case 'pause': {
@@ -698,7 +698,17 @@ function viewAuction() {
   const a = S.auction, lot = a.lot, p = PLAYERS[lot.pid], m = me();
   const leader = lot.bidder ? memberById(lot.bidder) : null;
   const rk = lot.pid + ':' + lot.bid;
-  if (ui.rk !== rk) { ui.rk = rk; ui.extra = 0; }
+  if (ui.rk !== rk) {
+    // New lot: start from the next bid. Same lot but someone else bid: keep the amount I dialled in
+    // (ui.want) as long as it's still above the next bid, instead of snapping back.
+    const sameLot = ui.rk && ui.rk.split(':')[0] === String(lot.pid);
+    ui.rk = rk; ui.extra = 0;
+    if (!sameLot) ui.want = 0;
+    else if (ui.want) {
+      while (ui.extra < 30 && ladderAmt(lot, ui.extra) < ui.want) ui.extra++;
+      if (ladderAmt(lot, ui.extra) < ui.want) { ui.extra = 0; ui.want = 0; }
+    }
+  }
   if (m) while (ui.extra > 0 && !canBid(m, ladderAmt(lot, ui.extra))) ui.extra--;
   const amt = ladderAmt(lot, ui.extra || 0);
   const canRaise = !!m && can_(m, lot) && canBid(m, ladderAmt(lot, (ui.extra || 0) + 1));
