@@ -797,7 +797,7 @@ function viewAuction() {
         ${lot.state === 'rtm' ? `<div class="stamp sold">SOLD<small>to ${esc(leader ? leader.name : '?')} for ${fmtMoney(lot.bid)}</small></div>
             <div class="timer"><div id="tfill"></div><span id="ttext"></span></div>
             ${m && rtmCan(m, lot) && !lot.rtmSkips.includes(cid)
-              ? `<div class="btns"><button class="btn primary big" data-act="rtm">Match ${fmtMoney(lot.bid)} · Use RTM</button><button class="btn" data-act="rtmskip">Skip</button></div>`
+              ? `<div class="btns rtmbtns"><button class="btn primary big" data-act="rtm">Match ${fmtMoney(lot.bid)} · Use RTM</button><button class="btn" data-act="rtmskip">Skip</button></div>`
               : `<div class="muted center">Right to Match window…${m && m.rtmUsed ? ' (you already used yours)' : ''}</div>`}`
           : lot.state === 'sold' ? `<div class="stamp sold">SOLD<small>to ${esc(leader ? leader.name : '?')} for ${fmtMoney(lot.bid)}${lot.matched ? ' · matched with RTM' : ''}</small></div>`
           : lot.state === 'unsold' ? `<div class="stamp unsold">UNSOLD</div>`

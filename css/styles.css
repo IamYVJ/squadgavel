@@ -292,3 +292,4 @@ footer .visitors{display:inline-block;margin-top:8px}footer .visitors b{color:va
 .tvtour .trow{font-size:1.2vw;padding:.28vw 0;grid-template-columns:2vw 1fr 3vw 3vw 3.5vw}.tvtour .trow.th{font-size:.8vw}
 .tvtour .tmatch{font-size:1.25vw;padding:.3vw 0}.tvtour .tmatch>small{display:none}
 .tvtour .tchamp{margin-top:1vw;font-size:.9vw;display:flex;align-items:baseline;gap:1vw}.tvtour .tchamp b{display:inline;font-size:2.6vw;margin:0}
+.btns.rtmbtns{grid-template-columns:1fr 110px}
