@@ -118,7 +118,14 @@ const GROUPS = {
 };
 const grpOf = (p, mode = S && S.settings.group) => GROUPS[mode] ? GROUPS[mode].key(p) : null;
 const grpRank = (p, mode = S && S.settings.group) => GROUPS[mode] ? GROUPS[mode].order.indexOf(grpOf(p, mode)) : 0;
-const setTag = p => { const g = GROUPS[S.settings.group]; return g ? ` · Set: <b>${esc(g.label(g.key(p)))}</b>` : ''; };
+// "Set: Batters 3 / 12": position of the current player within its set, then the set's size.
+const setTag = p => {
+  const g = GROUPS[S.settings.group]; if (!g) return '';
+  const k = g.key(p), a = S.auction;
+  const inSet = a.order.filter(i => g.key(PLAYERS[i]) === k);
+  const pos = inSet.indexOf(a.order[a.idx]) + 1;
+  return ` · Set: <b>${esc(g.label(k))}</b> ${pos} / ${inSet.length}`;
+};
 function buildOrder(pool) {
   const picked = shuffle(pool.slice()).slice(0, lotCount(pool.length));
   picked.sort((a, b) => PLAYERS[b].ovr - PLAYERS[a].ovr);
