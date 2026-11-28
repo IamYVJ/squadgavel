@@ -51,6 +51,7 @@ function poolPids() {
   sel.forEach(pl => PLAYERS.forEach(p => { if (pl.f(p)) set.add(p.id); }));
   return [...set];
 }
+const iplIndNeed = () => S.settings.ipl ? (S.settings.size - S.settings.os) * S.members.length : 0;
 function lotCount(poolSize) {
   const need = S.settings.size * S.members.length;
   const mult = { quick: 1.7, standard: 2.6, full: 999 }[S.settings.lots] || 2.6;
@@ -74,13 +75,16 @@ const ladderAmt = (lot, n) => { let a = nextAmt(lot); for (let i = 0; i < n; i++
 const onLadder = (lot, amt) => { for (let i = 0; i <= 30; i++) if (ladderAmt(lot, i) === amt) return true; return false; };
 const bidCap = () => (S.settings.cap ? Math.round(S.settings.purse * S.settings.cap / 100) : Infinity);
 const maxBid = m => Math.min(bidCap(), m.purse - Math.max(0, S.settings.size - m.squad.length - 1) * MIN_BASE);
-const canBid = (m, amt) => m.squad.length < S.settings.size && amt <= maxBid(m);
+// IPL format: at most S.settings.os overseas (non-Indian) players per squad.
+const isOS = pid => PLAYERS[pid].cty !== 'IND';
+const osFull = (m, pid) => !!S.settings.ipl && pid != null && isOS(pid) && m.squad.filter(x => isOS(x.pid)).length >= S.settings.os;
+const canBid = (m, amt, pid) => m.squad.length < S.settings.size && amt <= maxBid(m) && !osFull(m, pid);
 
 function checkQuick() {
   const lot = S.auction && S.auction.lot;
   if (!lot || lot.state !== 'bidding' || lot.paused) return;
   const amt = nextAmt(lot);
-  const elig = S.members.filter(m => m.connected && !lot.passes.includes(m.id) && m.id !== lot.bidder && canBid(m, amt));
+  const elig = S.members.filter(m => m.connected && !lot.passes.includes(m.id) && m.id !== lot.bidder && canBid(m, amt, lot.pid));
   if (!elig.length) lot.endsAt = Math.min(lot.endsAt, Date.now() + 1600);
 }
 
@@ -89,6 +93,8 @@ function startAuction() {
   const pool = poolPids();
   const need = S.settings.size * S.members.length;
   if (pool.length < need) return toast(`Pool too small: need ${need} players, only ${pool.length}`);
+  const needInd = iplIndNeed(), haveInd = pool.filter(i => !isOS(i)).length;
+  if (S.settings.ipl && haveInd < needInd) return toast(`IPL format needs ${needInd} Indian players in the pool, only ${haveInd}`);
   const order = buildOrder(pool);
   if (S.settings.preview) {
     S.members.forEach(m => { m.ready = false; });
@@ -127,7 +133,13 @@ const setTag = p => {
   return ` · Set: <b>${esc(g.label(k))}</b> ${pos} / ${inSet.length}`;
 };
 function buildOrder(pool) {
-  const picked = shuffle(pool.slice()).slice(0, lotCount(pool.length));
+  let picked;
+  if (S.settings.ipl) {
+    // keep enough Indian players in the lots for everyone to fill their non-overseas slots
+    const cnt = lotCount(pool.length), ind = shuffle(pool.filter(i => !isOS(i))), ovs = shuffle(pool.filter(isOS));
+    const ovsTake = Math.min(ovs.length, S.settings.os * S.members.length + 4);
+    picked = ind.slice(0, Math.max(0, cnt - ovsTake)).concat(ovs.slice(0, ovsTake));
+  } else picked = shuffle(pool.slice()).slice(0, lotCount(pool.length));
   picked.sort((a, b) => PLAYERS[b].ovr - PLAYERS[a].ovr);
   const mode = S.settings.group, order = [];
   const sets = GROUPS[mode] ? GROUPS[mode].order.map(k => picked.filter(i => grpOf(PLAYERS[i], mode) === k)) : [picked];
@@ -182,7 +194,7 @@ function doBid(id, amt) {
   if (!S || S.phase !== 'auction') return;
   const lot = S.auction.lot, m = memberById(id);
   if (!lot || !m || lot.state !== 'bidding' || lot.paused) return;
-  if (lot.bidder === id || lot.passes.includes(id) || !onLadder(lot, amt) || !canBid(m, amt)) return;
+  if (lot.bidder === id || lot.passes.includes(id) || !onLadder(lot, amt) || !canBid(m, amt, lot.pid)) return;
   lot.bid = amt; lot.bidder = id;
   lot.endsAt = Date.now() + S.settings.timer * 1000;
   checkQuick(); commit();
@@ -274,7 +286,7 @@ function openHostPeer(code, restored, attempt = 0) {
 function newState(code) {
   return {
     code, phase: 'lobby', _t: Date.now(),
-    settings: { pools: ['all'], purse: 10000, size: 13, timer: 12, lots: 'standard', format: 'all', cap: 25, preview: false, group: 'none', shuffle: false, live: false },
+    settings: { pools: ['all'], purse: 10000, size: 13, timer: 12, lots: 'standard', format: 'all', cap: 25, preview: false, group: 'none', shuffle: false, live: false, ipl: false, os: 4 },
     members: [{ id: cid, name: ui.name, connected: true, host: true, color: 0, purse: 0, squad: [] }],
     auction: null
   };
@@ -428,6 +440,8 @@ function act(a, el) {
     case 'live': S.settings.live = d.v === '1'; commit(); break;
     case 'shuffle': S.settings.shuffle = d.v === '1'; commit(); break;
     case 'group': S.settings.group = d.v; commit(); break;
+    case 'ipl': S.settings.ipl = d.v === '1'; S.settings.os = S.settings.os || 4; commit(); break;
+    case 'os': S.settings.os = clamp(+d.v, 4, 6); commit(); break;
     case 'preview': S.settings.preview = d.v === '1'; commit(); break;
     case 'ready': if (isHost) toggleReady(cid); else send({ t: 'ready' }); break;
     case 'go': if (isHost && S.phase === 'preview') beginAuction(S.preview.order); break;
@@ -453,7 +467,7 @@ function act(a, el) {
     case 'raise': {
       const lot = S.auction.lot, mm = me(); if (!lot || lot.state !== 'bidding') return;
       const n = clamp((ui.extra || 0) + +d.d, 0, 30);
-      if (+d.d > 0 && mm && !canBid(mm, ladderAmt(lot, n))) return toast('Bid cap or purse limit reached');
+      if (+d.d > 0 && mm && !canBid(mm, ladderAmt(lot, n), lot.pid)) return toast('Bid cap or purse limit reached');
       ui.extra = n; ui.want = n ? ladderAmt(lot, n) : 0; render(); break;
     }
     case 'pass': if (isHost) doPass(cid); else send({ t: 'pass' }); break;
@@ -593,7 +607,8 @@ function chips(items, cur, act, key = 'v') {
 
 function viewLobby() {
   const st = S.settings, pool = poolPids(), need = st.size * S.members.length;
-  const ok = pool.length >= need && S.members.length >= 2;
+  const indOk = !st.ipl || pool.filter(i => !isOS(i)).length >= iplIndNeed();
+  const ok = pool.length >= need && S.members.length >= 2 && indOk;
   const link = location.origin + location.pathname + '?room=' + S.code;
   const top = pool.map(i => PLAYERS[i]).sort((a, b) => b.ovr - a.ovr).slice(0, 10);
   return `${topbar()}
@@ -641,10 +656,13 @@ function viewLobby() {
           <div class="muted fdesc">${st.shuffle ? 'Fully random order' : 'Top-rated tiers first, mixed within each tier'}${st.group && st.group !== 'none' ? ' · applied within each set' : ''}</div></div>
         <div><div class="lbl">Live team score</div><div class="chips">${chips([[0, 'Hidden'], [1, 'Show']], st.live ? 1 : 0, 'live')}</div>
           <div class="muted fdesc">${st.live ? 'Each player sees their own squad rating as they build it (private)' : 'Ratings are revealed only at the end'}</div></div>
+        <div><div class="lbl">IPL format</div><div class="chips">${chips([[0, 'Off'], [1, 'On']], st.ipl ? 1 : 0, 'ipl')}</div>
+          ${st.ipl ? `<div class="lbl sublbl">Max overseas per squad</div><div class="chips">${chips([[4, '4'], [5, '5'], [6, '6']], st.os, 'os')}</div>` : ''}
+          <div class="muted fdesc">${st.ipl ? `Up to ${st.os} overseas players per squad, the other ${st.size - st.os}+ must be Indian` : 'No limit on overseas players'}</div></div>
         <div><div class="lbl">Auction length</div><div class="chips">${chips([['quick', 'Quick'], ['standard', 'Standard'], ['full', 'Full pool']], st.lots, 'lots')}</div></div>
       </div>
       ${isHost
-        ? `<button class="btn primary big" data-act="start" ${ok ? '' : 'disabled'}>${S.members.length < 2 ? 'Waiting for friends…' : pool.length < need ? 'Pool too small' : st.preview ? 'Open player preview' : 'Start the auction'}</button>`
+        ? `<button class="btn primary big" data-act="start" ${ok ? '' : 'disabled'}>${S.members.length < 2 ? 'Waiting for friends…' : pool.length < need ? 'Pool too small' : !indOk ? 'Not enough Indian players' : st.preview ? 'Open player preview' : 'Start the auction'}</button>`
         : '<div class="waiting"><span class="dots"><i></i><i></i><i></i></span> Waiting for the host to start…</div>'}
     </section>
   </main>`;
@@ -710,9 +728,9 @@ function viewAuction() {
       if (ladderAmt(lot, ui.extra) < ui.want) { ui.extra = 0; ui.want = 0; }
     }
   }
-  if (m) while (ui.extra > 0 && !canBid(m, ladderAmt(lot, ui.extra))) ui.extra--;
+  if (m) while (ui.extra > 0 && !canBid(m, ladderAmt(lot, ui.extra), lot.pid)) ui.extra--;
   const amt = ladderAmt(lot, ui.extra || 0);
-  const canRaise = !!m && can_(m, lot) && canBid(m, ladderAmt(lot, (ui.extra || 0) + 1));
+  const canRaise = !!m && can_(m, lot) && canBid(m, ladderAmt(lot, (ui.extra || 0) + 1), lot.pid);
   let btnLabel = `Bid ${fmtMoney(amt)}`, can = true, why = '';
   if (!m) { can = false; why = 'Spectating'; }
   else if (lot.state !== 'bidding') { can = false; }
@@ -720,6 +738,7 @@ function viewAuction() {
   else if (lot.bidder === cid) { can = false; why = "You're the highest bidder"; }
   else if (lot.passes.includes(cid)) { can = false; why = 'You passed on this player'; }
   else if (m.squad.length >= S.settings.size) { can = false; why = 'Your squad is full'; }
+  else if (osFull(m, lot.pid)) { can = false; why = `Overseas limit (${S.settings.os}) reached`; }
   else if (amt > maxBid(m)) { can = false; why = amt > bidCap() ? 'Bid cap reached' : 'Not enough purse (slots reserved)'; }
   const bar = (v, cls) => `<div class="stat"><span>${cls === 'bat' ? 'Batting' : 'Bowling'}</span><div class="meter ${cls}"><i style="width:${v}%"></i></div><b>${v}</b></div>`;
   const view = ui.viewing && memberById(ui.viewing);
@@ -727,7 +746,7 @@ function viewAuction() {
   return `${topbar()}
   <main class="auction">
     <section class="stage">
-      <div class="lotmeta">Lot <b>${a.idx + 1}</b> / ${a.order.length}${setTag(p)} · ${FORMATS[S.settings.format || 'all'].label} · Squad size ${S.settings.size}</div>
+      <div class="lotmeta">Lot <b>${a.idx + 1}</b> / ${a.order.length}${setTag(p)} · ${FORMATS[S.settings.format || 'all'].label} · Squad size ${S.settings.size}${S.settings.ipl ? ` · IPL: max ${S.settings.os} overseas` : ''}</div>
       <div class="pcard">
         <div class="ovr" style="--v:${p.ovr}"><span>${p.ovr}</span><small>OVR</small></div>
         <div class="pinfo">
