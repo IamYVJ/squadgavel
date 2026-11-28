@@ -189,8 +189,11 @@ function doBid(id, amt) {
 }
 function doPass(id) {
   const lot = S && S.auction && S.auction.lot;
-  if (!lot || lot.state !== 'bidding' || lot.bidder === id || lot.passes.includes(id)) return;
-  lot.passes.push(id); checkQuick(); commit();
+  if (!lot || lot.state !== 'bidding' || lot.paused || lot.bidder === id) return;
+  const i = lot.passes.indexOf(id);
+  if (i >= 0) lot.passes.splice(i, 1); // clicking Pass again un-passes; the timer is left untouched
+  else { lot.passes.push(id); checkQuick(); }
+  commit();
 }
 
 /* ---- host connection handling ---- */
@@ -734,7 +737,7 @@ function viewAuction() {
               <button class="btn raise" data-act="raise" data-d="-1" title="Lower bid" aria-label="Lower bid" ${can && ui.extra > 0 ? '' : 'disabled'}>−</button>
               <button class="btn primary big" data-act="bid" ${can ? '' : 'disabled'}>${can ? btnLabel : (why || btnLabel)}</button>
               <button class="btn raise" data-act="raise" data-d="1" title="Raise bid" aria-label="Raise bid" ${can && canRaise ? '' : 'disabled'}>+</button>
-              <button class="btn" data-act="pass" ${m && !lot.paused && lot.bidder !== cid && !lot.passes.includes(cid) && m.squad.length < S.settings.size ? '' : 'disabled'}>Pass</button>
+              <button class="btn" data-act="pass" ${m && !lot.paused && lot.bidder !== cid && m.squad.length < S.settings.size ? '' : 'disabled'}>${lot.passes.includes(cid) ? 'Unpass' : 'Pass'}</button>
             </div>`}
       </div>
       ${isHost ? `<div class="hostbar">
