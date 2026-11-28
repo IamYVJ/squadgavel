@@ -62,6 +62,7 @@ function commit() {
   if (isHost && S) {
     const a = S.auction;
     if (a && a.lot && !a.lot.paused && a.lot.state === 'bidding') a.lot.left = Math.max(0, a.lot.endsAt - Date.now());
+    if (a && a.lot && a.lot.state === 'rtm') a.lot.left = Math.max(0, a.lot.rtmEnds - Date.now());
     S._t = Date.now();
     store.set('sqgv-host', { S, toks });
     conns.forEach(c => { if (c.open) { try { c.send({ t: 'state', s: S }); } catch {} } });
@@ -150,7 +151,7 @@ function buildOrder(pool) {
   return order;
 }
 function beginAuction(order) {
-  S.members.forEach(m => { m.purse = S.settings.purse; m.squad = []; delete m.ready; });
+  S.members.forEach(m => { m.purse = S.settings.purse; m.squad = []; m.rtmUsed = false; delete m.ready; });
   S.preview = null;
   S.phase = 'auction';
   S.auction = { order, idx: -1, lot: null, history: [] };
@@ -168,13 +169,37 @@ function startLot(idx) {
 }
 function endAuction() { S.phase = 'results'; S.auction.lot = null; commit(); }
 
+/* ---- RTM (Right to Match): after a sale, each other player may match the price once per auction ---- */
+const RTM_MS = 5000;
+const rtmCan = (m, lot) => !!m && !m.rtmUsed && m.id !== lot.bidder && canBid(m, lot.bid, lot.pid);
+const rtmWaiting = lot => S.members.filter(m => m.connected && !lot.rtmSkips.includes(m.id) && rtmCan(m, lot));
 function resolveLot() {
-  const a = S.auction, lot = a.lot, p = PLAYERS[lot.pid];
+  const lot = S.auction.lot;
+  if (lot.bidder && S.settings.rtm) {
+    lot.state = 'rtm'; lot.rtmSkips = []; lot.rtmEnds = Date.now() + RTM_MS; lot.left = RTM_MS;
+    if (rtmWaiting(lot).length) return commit();
+  }
+  finalizeSale();
+}
+function doRtm(id) {
+  const lot = S && S.auction && S.auction.lot, m = memberById(id);
+  if (!lot || lot.state !== 'rtm' || !rtmCan(m, lot) || lot.rtmSkips.includes(id)) return;
+  m.rtmUsed = true; lot.bidder = id; lot.matched = true;
+  finalizeSale();
+}
+function doRtmSkip(id) {
+  const lot = S && S.auction && S.auction.lot;
+  if (!lot || lot.state !== 'rtm' || lot.rtmSkips.includes(id)) return;
+  lot.rtmSkips.push(id);
+  if (!rtmWaiting(lot).length) finalizeSale(); else commit();
+}
+function finalizeSale() {
+  const a = S.auction, lot = a.lot;
   if (lot.bidder) {
     const m = memberById(lot.bidder);
     m.purse -= lot.bid; m.squad.push({ pid: lot.pid, price: lot.bid });
     lot.state = 'sold';
-    a.history.unshift({ pid: lot.pid, buyer: m.id, price: lot.bid });
+    a.history.unshift({ pid: lot.pid, buyer: m.id, price: lot.bid, rtm: !!lot.matched });
   } else {
     lot.state = 'unsold';
     a.history.unshift({ pid: lot.pid, buyer: null, price: 0 });
@@ -187,6 +212,7 @@ function hostTick() {
   if (!isHost || !S || S.phase !== 'auction' || !S.auction.lot) return;
   const lot = S.auction.lot, now = Date.now();
   if (lot.state === 'bidding' && !lot.paused && now >= lot.endsAt) resolveLot();
+  else if (lot.state === 'rtm') { if (now >= lot.rtmEnds) finalizeSale(); }
   else if (lot.state !== 'bidding' && now >= lot.nextAt) { startLot(S.auction.idx + 1); if (S.phase === 'auction') commit(); }
 }
 
@@ -240,6 +266,8 @@ function onHostData(conn, d) {
   if (!conn.cid) return;
   if (d.t === 'bid') doBid(conn.cid, d.amt);
   else if (d.t === 'pass') doPass(conn.cid);
+  else if (d.t === 'rtm') doRtm(conn.cid);
+  else if (d.t === 'rtmskip') doRtmSkip(conn.cid);
   else if (d.t === 'ready') toggleReady(conn.cid);
 }
 function onHostClose(conn) {
@@ -286,7 +314,7 @@ function openHostPeer(code, restored, attempt = 0) {
 function newState(code) {
   return {
     code, phase: 'lobby', _t: Date.now(),
-    settings: { pools: ['all'], purse: 10000, size: 13, timer: 12, lots: 'standard', format: 'all', cap: 25, preview: false, group: 'none', shuffle: false, live: false, ipl: false, os: 4, tourney: false },
+    settings: { pools: ['all'], purse: 10000, size: 13, timer: 12, lots: 'standard', format: 'all', cap: 25, preview: false, group: 'none', shuffle: false, live: false, ipl: false, os: 4, tourney: false, rtm: false },
     members: [{ id: cid, name: ui.name, connected: true, host: true, color: 0, purse: 0, squad: [] }],
     auction: null
   };
@@ -440,6 +468,7 @@ function act(a, el) {
     case 'live': S.settings.live = d.v === '1'; commit(); break;
     case 'shuffle': S.settings.shuffle = d.v === '1'; commit(); break;
     case 'group': S.settings.group = d.v; commit(); break;
+    case 'rtmopt': S.settings.rtm = d.v === '1'; commit(); break;
     case 'tourney': S.settings.tourney = d.v === '1'; commit(); break;
     case 'ipl': S.settings.ipl = d.v === '1'; S.settings.os = S.settings.os || 4; commit(); break;
     case 'os': S.settings.os = clamp(+d.v, 4, 6); commit(); break;
@@ -472,6 +501,8 @@ function act(a, el) {
       ui.extra = n; ui.want = n ? ladderAmt(lot, n) : 0; render(); break;
     }
     case 'pass': if (isHost) doPass(cid); else send({ t: 'pass' }); break;
+    case 'rtm': if (isHost) doRtm(cid); else send({ t: 'rtm' }); break;
+    case 'rtmskip': if (isHost) doRtmSkip(cid); else send({ t: 'rtmskip' }); break;
     case 'pause': {
       const lot = S.auction.lot; if (!lot || lot.state !== 'bidding') return;
       if (lot.paused) { lot.paused = false; lot.endsAt = Date.now() + lot.left; }
@@ -517,14 +548,14 @@ document.addEventListener('keydown', e => {
    ========================================================= */
 function lotLeft() {
   const lot = S && S.auction && S.auction.lot;
-  if (!lot || lot.state !== 'bidding') return 0;
+  if (!lot || (lot.state !== 'bidding' && lot.state !== 'rtm')) return 0;
   if (lot.paused) return lot.left;
   return Math.max(0, lot.left - (Date.now() - S._t));
 }
 function updateTimer() {
   const f = document.getElementById('tfill'), t = document.getElementById('ttext');
   if (!f || !S || !S.auction || !S.auction.lot) return;
-  const left = lotLeft(), total = S.settings.timer * 1000;
+  const left = lotLeft(), total = S.auction.lot.state === 'rtm' ? RTM_MS : S.settings.timer * 1000;
   f.style.width = clamp(left / total * 100, 0, 100) + '%';
   t.textContent = S.auction.lot.paused ? 'PAUSED' : Math.ceil(left / 1000) + 's';
   f.parentElement.classList.toggle('urgent', left < 4000 && !S.auction.lot.paused && S.auction.lot.state === 'bidding');
@@ -660,6 +691,8 @@ function viewLobby() {
         <div><div class="lbl">IPL format</div><div class="chips">${chips([[0, 'Off'], [1, 'On']], st.ipl ? 1 : 0, 'ipl')}</div>
           ${st.ipl ? `<div class="lbl sublbl">Max overseas per squad</div><div class="chips">${chips([[4, '4'], [5, '5'], [6, '6']], st.os, 'os')}</div>` : ''}
           <div class="muted fdesc">${st.ipl ? `Up to ${st.os} overseas players per squad, the other ${st.size - st.os}+ must be Indian` : 'No limit on overseas players'}</div></div>
+        <div><div class="lbl">Right to Match (RTM)</div><div class="chips">${chips([[0, 'Off'], [1, 'On']], st.rtm ? 1 : 0, 'rtmopt')}</div>
+          <div class="muted fdesc">${st.rtm ? 'After each sale, every other player gets one RTM per auction: match the price within 5s and take the player' : 'Sold means sold'}</div></div>
         <div><div class="lbl">Tournament at the end</div><div class="chips">${chips([[0, 'Off'], [1, 'On']], st.tourney ? 1 : 0, 'tourney')}</div>
           <div class="muted fdesc">${st.tourney ? (S.members.length > 5 ? 'Round robin between every pair, then semi-finals (top 4) and a final' : 'Round robin between every pair, then a final (top 2)') : 'Just the ratings table'}</div></div>
         <div><div class="lbl">Auction length</div><div class="chips">${chips([['quick', 'Quick'], ['standard', 'Standard'], ['full', 'Full pool']], st.lots, 'lots')}</div></div>
@@ -760,8 +793,13 @@ function viewAuction() {
         </div>
         <div class="base"><small>Base price</small><b>${fmtMoney(p.base)}</b></div>
       </div>
-      <div class="bidbox ${lot.state}">
-        ${lot.state === 'sold' ? `<div class="stamp sold">SOLD<small>to ${esc(leader ? leader.name : '?')} for ${fmtMoney(lot.bid)}</small></div>`
+      <div class="bidbox ${lot.state === 'rtm' ? 'sold' : lot.state}">
+        ${lot.state === 'rtm' ? `<div class="stamp sold">SOLD<small>to ${esc(leader ? leader.name : '?')} for ${fmtMoney(lot.bid)}</small></div>
+            <div class="timer"><div id="tfill"></div><span id="ttext"></span></div>
+            ${m && rtmCan(m, lot) && !lot.rtmSkips.includes(cid)
+              ? `<div class="btns"><button class="btn primary big" data-act="rtm">Match ${fmtMoney(lot.bid)} · Use RTM</button><button class="btn" data-act="rtmskip">Skip</button></div>`
+              : `<div class="muted center">Right to Match window…${m && m.rtmUsed ? ' (you already used yours)' : ''}</div>`}`
+          : lot.state === 'sold' ? `<div class="stamp sold">SOLD<small>to ${esc(leader ? leader.name : '?')} for ${fmtMoney(lot.bid)}${lot.matched ? ' · matched with RTM' : ''}</small></div>`
           : lot.state === 'unsold' ? `<div class="stamp unsold">UNSOLD</div>`
           : `<div class="curbid"><small>${lot.bid ? 'Current bid' : 'Opening bid'}</small><b>${fmtMoney(lot.bid || p.base)}</b>
               <div class="leader">${leader ? `${avatar(leader, 'sm')} <span style="color:${COLORS[leader.color % COLORS.length]}">${esc(leader.name)}</span>` : '<span class="muted">No bids yet</span>'}</div></div>
@@ -787,7 +825,7 @@ function viewAuction() {
         ${S.members.map(t => `<div class="trow ${t.id === (side && side.id) ? 'sel' : ''} ${t.connected ? '' : 'off'}" data-act="view" data-id="${t.id}">
           ${avatar(t)}<div class="tm"><b>${esc(t.name)}${t.id === cid ? ' (you)' : ''}</b>
           <div class="slots">${Array.from({ length: S.settings.size }, (_, i) => `<i class="${i < t.squad.length ? 'f' : ''}"></i>`).join('')}</div></div>
-          <div class="pr"><b>${fmtMoney(t.purse)}</b><small>${t.squad.length}/${S.settings.size}${t.connected ? '' : ' · offline'}</small></div></div>`).join('')}
+          <div class="pr"><b>${fmtMoney(t.purse)}</b><small>${t.squad.length}/${S.settings.size}${S.settings.rtm ? (t.rtmUsed ? ' · RTM used' : ' · RTM') : ''}${t.connected ? '' : ' · offline'}</small></div></div>`).join('')}
       </div>
       ${S.settings.live && m ? (() => { const ev = evaluateSquad(m.squad.map(x => x.pid)); return `<div class="card livescore"><div class="lbl">Your team score <small>· only you see this</small></div>
         <div class="ls"><b>${ev.rating.toFixed(1)}</b><span>Bat ${ev.bat.toFixed(0)} · Bowl ${ev.bowl.toFixed(0)}</span></div>
@@ -836,8 +874,9 @@ function viewTV() {
             <div><h2>${esc(p.name)}</h2><div class="tags">${ctyTag(p)}${roleTag(p)}<span class="tag era">${p.era === 'L' ? 'Legend' : 'Active'}</span></div>
               <div class="tvstats">Batting <b>${p.bat}</b> &nbsp; Bowling <b>${p.bowl}</b> &nbsp; Base <b>${fmtMoney(p.base)}</b></div></div>
           </div>
-          <div class="tvbid ${lot.state}">
-            ${lot.state === 'sold' ? `<div class="stamp sold">SOLD<small>to ${esc(leader ? leader.name : '?')} for ${fmtMoney(lot.bid)}</small></div>`
+          <div class="tvbid ${lot.state === 'rtm' ? 'sold' : lot.state}">
+            ${lot.state === 'rtm' ? `<div class="stamp sold">SOLD<small>to ${esc(leader ? leader.name : '?')} for ${fmtMoney(lot.bid)} · Right to Match?</small></div>`
+              : lot.state === 'sold' ? `<div class="stamp sold">SOLD<small>to ${esc(leader ? leader.name : '?')} for ${fmtMoney(lot.bid)}${lot.matched ? ' · matched with RTM' : ''}</small></div>`
               : lot.state === 'unsold' ? '<div class="stamp unsold">UNSOLD</div>'
               : `<small>${lot.bid ? 'Current bid' : 'Opening bid'}</small><b>${fmtMoney(lot.bid || p.base)}</b>
                  <div class="leader">${leader ? `${avatar(leader, 'sm')}<span style="color:${COLORS[leader.color % COLORS.length]}">${esc(leader.name)}</span>` : '<span class="muted">No bids yet</span>'}</div>`}
@@ -846,7 +885,7 @@ function viewTV() {
         </section>
         <aside class="tvteams">${S.members.map(t => `<div class="tvt ${lot.bidder === t.id ? 'lead' : ''} ${t.connected ? '' : 'off'}">
           ${avatar(t)}<div class="tm"><b>${esc(t.name)}</b><div class="slots">${Array.from({ length: S.settings.size }, (_, i) => `<i class="${i < t.squad.length ? 'f' : ''}"></i>`).join('')}</div></div>
-          <div class="pr"><b>${fmtMoney(t.purse)}</b><small>${t.squad.length}/${S.settings.size}</small></div></div>`).join('')}</aside>
+          <div class="pr"><b>${fmtMoney(t.purse)}</b><small>${t.squad.length}/${S.settings.size}${S.settings.rtm ? (t.rtmUsed ? ' · RTM used' : ' · RTM') : ''}</small></div></div>`).join('')}</aside>
       </div>
       <footer class="tvticker">${a.history.slice(0, 5).map(h => { const hp = PLAYERS[h.pid], b = h.buyer && memberById(h.buyer);
         return `<span><b>${esc(hp.name)}</b> ${b ? `<em style="color:${COLORS[b.color % COLORS.length]}">${esc(b.name)} · ${fmtMoney(h.price)}</em>` : '<em>unsold</em>'}</span>`; }).join('') || '<span class="muted">Nothing sold yet</span>'}</footer></div>`;
