@@ -204,7 +204,7 @@ function finalizeSale() {
     lot.state = 'unsold';
     a.history.unshift({ pid: lot.pid, buyer: null, price: 0 });
   }
-  lot.left = 0; lot.nextAt = Date.now() + 3200;
+  lot.left = 0; lot.nextAt = Date.now() + (lot.matched ? 4500 : 3200);
   commit();
 }
 
@@ -799,7 +799,7 @@ function viewAuction() {
             ${m && rtmCan(m, lot) && !lot.rtmSkips.includes(cid)
               ? `<div class="btns rtmbtns"><button class="btn primary big" data-act="rtm">Match ${fmtMoney(lot.bid)} · Use RTM</button><button class="btn" data-act="rtmskip">Skip</button></div>`
               : `<div class="muted center">Right to Match window…${m && m.rtmUsed ? ' (you already used yours)' : ''}</div>`}`
-          : lot.state === 'sold' ? `<div class="stamp sold">SOLD<small>to ${esc(leader ? leader.name : '?')} for ${fmtMoney(lot.bid)}${lot.matched ? ' · matched with RTM' : ''}</small></div>`
+          : lot.state === 'sold' ? `${lot.matched ? `<div class="rtmflash">RTM USED<small>${esc(leader ? leader.name : '?')} matched ${fmtMoney(lot.bid)}</small></div>` : ''}<div class="stamp sold">SOLD<small>to ${esc(leader ? leader.name : '?')} for ${fmtMoney(lot.bid)}</small></div>`
           : lot.state === 'unsold' ? `<div class="stamp unsold">UNSOLD</div>`
           : `<div class="curbid"><small>${lot.bid ? 'Current bid' : 'Opening bid'}</small><b>${fmtMoney(lot.bid || p.base)}</b>
               <div class="leader">${leader ? `${avatar(leader, 'sm')} <span style="color:${COLORS[leader.color % COLORS.length]}">${esc(leader.name)}</span>` : '<span class="muted">No bids yet</span>'}</div></div>
@@ -876,7 +876,7 @@ function viewTV() {
           </div>
           <div class="tvbid ${lot.state === 'rtm' ? 'sold' : lot.state}">
             ${lot.state === 'rtm' ? `<div class="stamp sold">SOLD<small>to ${esc(leader ? leader.name : '?')} for ${fmtMoney(lot.bid)} · Right to Match?</small></div>`
-              : lot.state === 'sold' ? `<div class="stamp sold">SOLD<small>to ${esc(leader ? leader.name : '?')} for ${fmtMoney(lot.bid)}${lot.matched ? ' · matched with RTM' : ''}</small></div>`
+              : lot.state === 'sold' ? `${lot.matched ? `<div class="rtmflash">RTM USED<small>${esc(leader ? leader.name : '?')} matched ${fmtMoney(lot.bid)}</small></div>` : ''}<div class="stamp sold">SOLD<small>to ${esc(leader ? leader.name : '?')} for ${fmtMoney(lot.bid)}</small></div>`
               : lot.state === 'unsold' ? '<div class="stamp unsold">UNSOLD</div>'
               : `<small>${lot.bid ? 'Current bid' : 'Opening bid'}</small><b>${fmtMoney(lot.bid || p.base)}</b>
                  <div class="leader">${leader ? `${avatar(leader, 'sm')}<span style="color:${COLORS[leader.color % COLORS.length]}">${esc(leader.name)}</span>` : '<span class="muted">No bids yet</span>'}</div>`}
