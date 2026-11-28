@@ -927,8 +927,8 @@ function tourneyHtml(rows, tv = false) {
   const mrow = (x, lab) => `<div class="tmatch">${lab ? `<small>${lab}</small>` : ''}<span class="${x.w === x.a ? 'win' : ''}">${nm(x.a)}</span><em>vs</em><span class="${x.w === x.b ? 'win' : ''}">${nm(x.b)}</span><b>${nm(x.w)} wins <small>${x.w === x.a ? x.pa : 100 - x.pa}%</small></b></div>`;
   return `<section class="${tv ? 'tvtour' : 'card tour'}">
     <h3>Tournament</h3>
-    <div class="ttable"><div class="trow th"><span>#</span><span>Team</span><span>W</span><span>L</span><span>Pts</span></div>
-      ${T.table.map((r, i) => `<div class="trow ${i < (T.semis ? 4 : 2) ? 'q' : ''}"><span>${i + 1}</span><span>${nm(r)}</span><span>${r.w}</span><span>${r.l}</span><span>${r.w * 2}</span></div>`).join('')}</div>
+    <div class="ttable"><div class="ttrow th"><span>#</span><span>Team</span><span>W</span><span>L</span><span>Pts</span></div>
+      ${T.table.map((r, i) => `<div class="ttrow ${i < (T.semis ? 4 : 2) ? 'q' : ''}"><span>${i + 1}</span><span>${nm(r)}</span><span>${r.w}</span><span>${r.l}</span><span>${r.w * 2}</span></div>`).join('')}</div>
     ${T.semis ? `<div class="tstage"><h4>Semi-finals</h4>${mrow(T.semis[0], 'SF 1 · 1st v 4th')}${mrow(T.semis[1], 'SF 2 · 2nd v 3rd')}</div>` : ''}
     <div class="tstage"><h4>Final</h4>${mrow(T.final)}</div>
     <div class="tchamp">Tournament winner <b>${nm(T.final.w)}</b></div>
