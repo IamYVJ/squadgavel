@@ -866,7 +866,7 @@ function viewTV() {
   }
   if (S.phase === 'auction') {
     const a = S.auction, lot = a.lot, p = PLAYERS[lot.pid], leader = lot.bidder ? memberById(lot.bidder) : null;
-    return `<div class="tvwrap">${head(`Lot ${a.idx + 1} / ${a.order.length}${setTag(p)} · ${FORMATS[S.settings.format || 'all'].label}`)}
+    return `<div class="tvwrap">${head(`Lot ${a.idx + 1} / ${a.order.length} · ${a.order.length - a.idx - 1} remaining${setTag(p)} · ${FORMATS[S.settings.format || 'all'].label}`)}
       <div class="tvmain">
         <section class="tvstage">
           <div class="tvplayer">
