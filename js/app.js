@@ -804,11 +804,11 @@ function viewAuction() {
           : `<div class="curbid"><small>${lot.bid ? 'Current bid' : 'Opening bid'}</small><b>${fmtMoney(lot.bid || p.base)}</b>
               <div class="leader">${leader ? `${avatar(leader, 'sm')} <span style="color:${COLORS[leader.color % COLORS.length]}">${esc(leader.name)}</span>` : '<span class="muted">No bids yet</span>'}</div></div>
             <div class="timer"><div id="tfill"></div><span id="ttext"></span></div>
-            <div class="btns">
+            <div class="btns ${lot.passes.includes(cid) ? 'passed' : ''}">
               <button class="btn raise" data-act="raise" data-d="-1" title="Lower bid" aria-label="Lower bid" ${can && ui.extra > 0 ? '' : 'disabled'}>−</button>
               <button class="btn primary big" data-act="bid" ${can ? '' : 'disabled'}>${can ? btnLabel : (why || btnLabel)}</button>
               <button class="btn raise" data-act="raise" data-d="1" title="Raise bid" aria-label="Raise bid" ${can && canRaise ? '' : 'disabled'}>+</button>
-              <button class="btn" data-act="pass" ${m && !lot.paused && lot.bidder !== cid && m.squad.length < S.settings.size ? '' : 'disabled'}>${lot.passes.includes(cid) ? 'Unpass' : 'Pass'}</button>
+              <button class="btn" data-act="pass" ${m && !lot.paused && lot.bidder !== cid && m.squad.length < S.settings.size ? '' : 'disabled'}>${lot.passes.includes(cid) ? 'Unpass · rejoin' : 'Pass'}</button>
             </div>`}
       </div>
       ${isHost ? `<div class="hostbar">
