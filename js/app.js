@@ -286,7 +286,7 @@ function openHostPeer(code, restored, attempt = 0) {
 function newState(code) {
   return {
     code, phase: 'lobby', _t: Date.now(),
-    settings: { pools: ['all'], purse: 10000, size: 13, timer: 12, lots: 'standard', format: 'all', cap: 25, preview: false, group: 'none', shuffle: false, live: false, ipl: false, os: 4 },
+    settings: { pools: ['all'], purse: 10000, size: 13, timer: 12, lots: 'standard', format: 'all', cap: 25, preview: false, group: 'none', shuffle: false, live: false, ipl: false, os: 4, tourney: false },
     members: [{ id: cid, name: ui.name, connected: true, host: true, color: 0, purse: 0, squad: [] }],
     auction: null
   };
@@ -440,6 +440,7 @@ function act(a, el) {
     case 'live': S.settings.live = d.v === '1'; commit(); break;
     case 'shuffle': S.settings.shuffle = d.v === '1'; commit(); break;
     case 'group': S.settings.group = d.v; commit(); break;
+    case 'tourney': S.settings.tourney = d.v === '1'; commit(); break;
     case 'ipl': S.settings.ipl = d.v === '1'; S.settings.os = S.settings.os || 4; commit(); break;
     case 'os': S.settings.os = clamp(+d.v, 4, 6); commit(); break;
     case 'preview': S.settings.preview = d.v === '1'; commit(); break;
@@ -659,6 +660,8 @@ function viewLobby() {
         <div><div class="lbl">IPL format</div><div class="chips">${chips([[0, 'Off'], [1, 'On']], st.ipl ? 1 : 0, 'ipl')}</div>
           ${st.ipl ? `<div class="lbl sublbl">Max overseas per squad</div><div class="chips">${chips([[4, '4'], [5, '5'], [6, '6']], st.os, 'os')}</div>` : ''}
           <div class="muted fdesc">${st.ipl ? `Up to ${st.os} overseas players per squad, the other ${st.size - st.os}+ must be Indian` : 'No limit on overseas players'}</div></div>
+        <div><div class="lbl">Tournament at the end</div><div class="chips">${chips([[0, 'Off'], [1, 'On']], st.tourney ? 1 : 0, 'tourney')}</div>
+          <div class="muted fdesc">${st.tourney ? (S.members.length > 5 ? 'Round robin between every pair, then semi-finals (top 4) and a final' : 'Round robin between every pair, then a final (top 2)') : 'Just the ratings table'}</div></div>
         <div><div class="lbl">Auction length</div><div class="chips">${chips([['quick', 'Quick'], ['standard', 'Standard'], ['full', 'Full pool']], st.lots, 'lots')}</div></div>
       </div>
       ${isHost
@@ -855,8 +858,43 @@ function viewTV() {
       <section class="tvchamp">${champ ? `<div class="lbl">Champion squad</div><h1>${esc(champ.m.name)}</h1><div class="crating">${champ.ev.rating.toFixed(1)}<small>team rating</small></div>
         <div class="tvxi">${champ.ev.xi.map((p, k) => `<div><span class="n">${k + 1}</span><span class="sn">${esc(p.name)}</span><b>${p.ovr}</b></div>`).join('')}</div>`
         : '<div class="lbl">No champion</div><h1>No squads built</h1>'}</section>
-      <section class="tvrank">${rows.map((r, i) => `<div class="tvt"><span class="rank">${i + 1}</span>${avatar(r.m)}<div class="tm"><b>${esc(r.m.name)}</b><small>Spent ${fmtMoney(r.spent)}</small></div><div class="rt" style="--c:${COLORS[r.m.color % COLORS.length]}">${r.ev.rating.toFixed(1)}</div></div>`).join('')}</section>
+      ${S.settings.tourney ? tourneyHtml(rows, true) : ''}
+      <section class="tvrank" ${S.settings.tourney ? 'style="display:none"' : ''}>${rows.map((r, i) => `<div class="tvt"><span class="rank">${i + 1}</span>${avatar(r.m)}<div class="tm"><b>${esc(r.m.name)}</b><small>Spent ${fmtMoney(r.spent)}</small></div><div class="rt" style="--c:${COLORS[r.m.color % COLORS.length]}">${r.ev.rating.toFixed(1)}</div></div>`).join('')}</section>
     </div></div>`;
+}
+
+/* ---- Tournament (host toggle): every pair plays once, favourite (higher team rating) wins ---- */
+function playMatch(a, b) {
+  const pa = winChance(a.ev.rating, b.ev.rating);
+  const w = a.ev.rating >= b.ev.rating ? a : b, l = w === a ? b : a;
+  return { a, b, w, l, pa: Math.round(pa * 100) };
+}
+function runTournament(rows) {
+  const t = rows.filter(r => r.ev.rating > 0).map(r => ({ ...r, w: 0, l: 0 }));
+  if (t.length < 2) return null;
+  const matches = [];
+  for (let i = 0; i < t.length; i++) for (let j = i + 1; j < t.length; j++) {
+    const m = playMatch(t[i], t[j]); m.w.w++; m.l.l++; matches.push(m);
+  }
+  const table = t.slice().sort((x, y) => y.w - x.w || y.ev.rating - x.ev.rating);
+  const semis = table.length > 5 ? [playMatch(table[0], table[3]), playMatch(table[1], table[2])] : null;
+  const final = semis ? playMatch(semis[0].w, semis[1].w) : playMatch(table[0], table[1]);
+  return { matches, table, semis, final };
+}
+function tourneyHtml(rows, tv = false) {
+  const T = runTournament(rows);
+  if (!T) return '';
+  const nm = r => `<span style="color:${COLORS[r.m.color % COLORS.length]}">${esc(r.m.name)}</span>`;
+  const mrow = (x, lab) => `<div class="tmatch">${lab ? `<small>${lab}</small>` : ''}<span class="${x.w === x.a ? 'win' : ''}">${nm(x.a)}</span><em>vs</em><span class="${x.w === x.b ? 'win' : ''}">${nm(x.b)}</span><b>${nm(x.w)} wins <small>${x.w === x.a ? x.pa : 100 - x.pa}%</small></b></div>`;
+  return `<section class="${tv ? 'tvtour' : 'card tour'}">
+    <h3>Tournament</h3>
+    <div class="ttable"><div class="trow th"><span>#</span><span>Team</span><span>W</span><span>L</span><span>Pts</span></div>
+      ${T.table.map((r, i) => `<div class="trow ${i < (T.semis ? 4 : 2) ? 'q' : ''}"><span>${i + 1}</span><span>${nm(r)}</span><span>${r.w}</span><span>${r.l}</span><span>${r.w * 2}</span></div>`).join('')}</div>
+    ${T.semis ? `<div class="tstage"><h4>Semi-finals</h4>${mrow(T.semis[0], 'SF 1 · 1st v 4th')}${mrow(T.semis[1], 'SF 2 · 2nd v 3rd')}</div>` : ''}
+    <div class="tstage"><h4>Final</h4>${mrow(T.final)}</div>
+    <div class="tchamp">Tournament winner <b>${nm(T.final.w)}</b></div>
+    ${tv ? '' : `<details class="tall"><summary>All ${T.matches.length} league matches</summary>${T.matches.map(x => mrow(x)).join('')}</details>`}
+  </section>`;
 }
 
 function viewResults() {
@@ -881,6 +919,7 @@ function viewResults() {
         ${steal ? `<div class="award"><small>Steal of the auction</small><b>${esc(steal.p.name)}</b><span>${fmtMoney(steal.price)} (base ${fmtMoney(steal.p.base)}) · ${esc(steal.m.name)}</span></div>` : ''}
       </div>
     </section>
+    ${S.settings.tourney ? tourneyHtml(rows) : ''}
     ${rows.map((r, i) => {
       const e = r.ev, c = COLORS[r.m.color % COLORS.length];
       const chance = i === 0 || !champ ? null : Math.round(winChance(e.rating, champ.ev.rating) * 100);
